@@ -1,4 +1,4 @@
-import type { IDataObject } from 'n8n-workflow';
+import type { IDataObject, IHttpRequestOptions } from 'n8n-workflow';
 
 export type StructMintOperation =
 	| 'audioTranscribe'
@@ -14,6 +14,12 @@ export interface ApifyRunMetadata {
 	defaultKeyValueStoreId?: string;
 	usageTotalUsd?: number;
 }
+
+type ApifyRequest = (options: IHttpRequestOptions) => Promise<unknown>;
+type OutputState = 'COMPLETE' | 'PENDING' | 'FAILED' | 'STATUS_UNAVAILABLE' | 'RESULT_UNAVAILABLE';
+
+const ACTIVE_STATUSES = new Set(['READY', 'RUNNING', 'TIMING-OUT', 'ABORTING']);
+const FAILED_STATUSES = new Set(['FAILED', 'TIMED-OUT', 'ABORTED']);
 
 export interface BulkMediaInputOptions {
 	urlsText: string;
@@ -237,12 +243,99 @@ export function buildActorPayload(
  *
  * @param {number} maxTotalChargeUsd - Maximum USD amount allowed per run.
  * @returns {number} Sanitized spend limit.
+ * @throws {Error} If the amount is invalid or rounds down to zero.
  */
 export function validateMaxTotalChargeUsd(maxTotalChargeUsd: number): number {
-	if (!Number.isFinite(maxTotalChargeUsd) || maxTotalChargeUsd <= 0) {
+	const rounded = Number(maxTotalChargeUsd.toFixed(4));
+	if (!Number.isFinite(rounded) || rounded <= 0) {
 		throw new Error('Max Total Charge (USD) must be greater than 0 (for example, 0.25).');
 	}
-	return Number(maxTotalChargeUsd.toFixed(4));
+	return rounded;
+}
+
+/**
+ * Reads an Apify run from a REST envelope or a raw run object.
+ * @param response - JSON response from the Apify run endpoint.
+ * @returns The run metadata when the response includes a run ID.
+ */
+function readRun(response: unknown): ApifyRunMetadata | undefined {
+	if (!response || typeof response !== 'object') return;
+	const value = 'data' in response ? response.data : response;
+	if (!value || typeof value !== 'object' || !('id' in value)) return;
+	if (typeof value.id !== 'string' || !value.id.trim()) return;
+	const run = value as Partial<ApifyRunMetadata>;
+	return { ...run, id: value.id, status: typeof run.status === 'string' ? run.status : 'UNKNOWN' };
+}
+
+/**
+ * Starts one Actor run, waits briefly by ID, and reads the finished Dataset.
+ * @param operation - StructMint operation to execute.
+ * @param input - Actor slug and payload built from node parameters.
+ * @param maxTotalChargeUsd - Validated per-run spending cap.
+ * @param request - Authenticated n8n HTTP transport.
+ * @returns Run receipt and available result preview.
+ * @throws {Error} If no run ID is available to track the submission.
+ */
+export async function runActor(
+	operation: StructMintOperation,
+	input: ReturnType<typeof buildActorPayload>,
+	maxTotalChargeUsd: number,
+	request: ApifyRequest,
+): Promise<IDataObject> {
+	const actorPath = encodeURIComponent(input.actorSlug);
+	const checkRuns = `Check https://console.apify.com/actors/${actorPath}/runs before running this node again.`;
+	let run: ApifyRunMetadata | undefined;
+	try {
+		run = readRun(await request({
+			method: 'POST',
+			url: `https://api.apify.com/v2/acts/${actorPath}/runs`,
+			qs: { waitForFinish: 0, maxTotalChargeUsd },
+			body: input.payload,
+			json: true,
+			timeout: 10000,
+		}));
+	} catch {
+		throw new Error(`Apify did not confirm the start of ${input.actorSlug}. ${checkRuns}`);
+	}
+	if (!run) throw new Error(`Apify did not return a run ID for ${input.actorSlug}. ${checkRuns}`);
+
+	if (ACTIVE_STATUSES.has(run.status) || run.status === 'UNKNOWN') {
+		const runId = encodeURIComponent(run.id);
+		try {
+			const updated = readRun(await request({
+				method: 'GET',
+				url: `https://api.apify.com/v2/actor-runs/${runId}`,
+				qs: { waitForFinish: 25 },
+				json: true,
+				timeout: 30000,
+			}));
+			if (updated?.id !== run.id) {
+				return formatRunResponse(operation, run, 'STATUS_UNAVAILABLE');
+			}
+			run = { ...run, ...updated };
+		} catch {
+			return formatRunResponse(operation, run, 'STATUS_UNAVAILABLE');
+		}
+	}
+
+	if (ACTIVE_STATUSES.has(run.status)) return formatRunResponse(operation, run, 'PENDING');
+	if (FAILED_STATUSES.has(run.status)) return formatRunResponse(operation, run, 'FAILED');
+	if (run.status !== 'SUCCEEDED') return formatRunResponse(operation, run, 'STATUS_UNAVAILABLE');
+	if (!run.defaultDatasetId) return formatRunResponse(operation, run, 'RESULT_UNAVAILABLE');
+
+	try {
+		const items = await request({
+			method: 'GET',
+			url: `https://api.apify.com/v2/datasets/${encodeURIComponent(run.defaultDatasetId)}/items`,
+			qs: { clean: true, format: 'json', limit: 1000 },
+			json: true,
+			timeout: 10000,
+		});
+		if (Array.isArray(items)) return formatRunResponse(operation, run, 'COMPLETE', items);
+	} catch {
+		return formatRunResponse(operation, run, 'RESULT_UNAVAILABLE');
+	}
+	return formatRunResponse(operation, run, 'RESULT_UNAVAILABLE');
 }
 
 /**
@@ -276,25 +369,35 @@ export function buildArtifactLinks(
  *
  * @param {StructMintOperation} operation - StructMint operation executed.
  * @param {ApifyRunMetadata} run - Apify run object returned by the API.
+ * @param {OutputState} outputState - Whether the run and its Dataset preview could be confirmed.
  * @param {unknown[]} items - Dataset items fetched from defaultDatasetId.
  * @returns {Record<string, unknown>} Clean JSON payload for downstream n8n nodes.
  */
-export function formatRunResponse(
+function formatRunResponse(
 	operation: StructMintOperation,
 	run: ApifyRunMetadata,
-	items: unknown[],
+	outputState: OutputState,
+	items: unknown[] = [],
 ): IDataObject {
+	const nextActions: Record<Exclude<OutputState, 'COMPLETE'>, string> = {
+		PENDING: 'Check the existing run again using its runId before submitting another run.',
+		FAILED: 'Open the existing run and review its log and charges before retrying.',
+		STATUS_UNAVAILABLE: 'Check the existing run in Apify before submitting another run.',
+		RESULT_UNAVAILABLE: 'Open the completed run in Apify or read its Dataset again by datasetId.',
+	};
 	return {
 		operation,
 		actor: ACTOR_BY_OPERATION[operation],
 		runId: run.id,
 		status: run.status,
+		outputState,
+		nextAction: outputState === 'COMPLETE' ? null : nextActions[outputState],
 		usageTotalUsd: run.usageTotalUsd ?? null,
 		datasetId: run.defaultDatasetId ?? null,
 		keyValueStoreId: run.defaultKeyValueStoreId ?? null,
 		consoleRunUrl: `https://console.apify.com/view/runs/${encodeURIComponent(run.id)}`,
-		artifacts: buildArtifactLinks(operation, run.defaultKeyValueStoreId),
-		itemCount: Array.isArray(items) ? items.length : 0,
-		items: (Array.isArray(items) ? items : []) as IDataObject[],
+		artifacts: run.status === 'SUCCEEDED' ? buildArtifactLinks(operation, run.defaultKeyValueStoreId) : {},
+		itemCount: items.length,
+		items: items as IDataObject[],
 	};
 }

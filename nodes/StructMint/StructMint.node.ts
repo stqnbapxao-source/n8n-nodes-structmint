@@ -8,9 +8,8 @@ import {
 } from 'n8n-workflow';
 import {
 	buildActorPayload,
-	formatRunResponse,
+	runActor,
 	validateMaxTotalChargeUsd,
-	type ApifyRunMetadata,
 	type StructMintOperation,
 } from './StructMintClient';
 
@@ -370,43 +369,13 @@ export class StructMint implements INodeType {
 					};
 				}
 
-				const { actorSlug, payload } = buildActorPayload(operation, rawParams as never);
-
-				const runResponse = (await this.helpers.httpRequestWithAuthentication.call(this, 'structMintApifyApi', {
-					method: 'POST',
-					url: `https://api.apify.com/v2/acts/${encodeURIComponent(actorSlug)}/runs`,
-					qs: {
-						waitForFinish: 120,
-						maxTotalChargeUsd,
-					},
-					body: payload,
-					json: true,
-				})) as { data?: ApifyRunMetadata } | ApifyRunMetadata;
-
-				const run = ('data' in runResponse && runResponse.data ? runResponse.data : runResponse) as ApifyRunMetadata;
-				if (!run?.id) {
-					throw new Error(`Unexpected Apify API response when starting ${actorSlug}.`);
-				}
-
-				let datasetItems: unknown[] = [];
-				if (run.defaultDatasetId) {
-					const itemsResponse = await this.helpers.httpRequestWithAuthentication.call(this, 'structMintApifyApi', {
-						method: 'GET',
-						url: `https://api.apify.com/v2/datasets/${encodeURIComponent(run.defaultDatasetId)}/items`,
-						qs: {
-							clean: true,
-							format: 'json',
-							limit: 1000,
-						},
-						json: true,
-					});
-					if (Array.isArray(itemsResponse)) {
-						datasetItems = itemsResponse;
-					}
-				}
+				const input = buildActorPayload(operation, rawParams as never);
+				const output = await runActor(operation, input, maxTotalChargeUsd, (options) =>
+					this.helpers.httpRequestWithAuthentication.call(this, 'structMintApifyApi', options),
+				);
 
 				returnData.push({
-					json: formatRunResponse(operation, run, datasetItems),
+					json: output,
 					pairedItem: { item: itemIndex },
 				});
 			} catch (error) {

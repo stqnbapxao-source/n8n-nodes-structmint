@@ -14,6 +14,7 @@ test('package metadata satisfies n8n community node conventions with zero runtim
 	assert.ok(pkg.keywords.includes('n8n-community-node-package'));
 	assert.equal(pkg.dependencies, undefined);
 	assert.ok(pkg.peerDependencies['n8n-workflow']);
+	assert.equal(typeof require(path.join(pkgRoot, pkg.main)).StructMint, 'function');
 	assert.ok(fs.existsSync(path.join(pkgRoot, pkg.n8n.nodes[0])));
 	assert.ok(fs.existsSync(path.join(pkgRoot, pkg.n8n.credentials[0])));
 });
@@ -73,6 +74,7 @@ test('StructMintClient rejects invalid URLs and non-positive spend caps', () => 
 	assert.throws(() => client.parseLineUrls('ftp://bad.example.com/file.pdf'), /Invalid URL/);
 	assert.throws(() => client.validateMaxTotalChargeUsd(0), /greater than 0/);
 	assert.throws(() => client.validateMaxTotalChargeUsd(-1), /greater than 0/);
+	assert.throws(() => client.validateMaxTotalChargeUsd(0.000001), /greater than 0/);
 	assert.equal(client.validateMaxTotalChargeUsd(0.25), 0.25);
 });
 
@@ -120,10 +122,103 @@ test('StructMint.node.ts executes cleanly with mocked n8n context and formats ar
 	assert.equal(calls.length, 2);
 	assert.equal(calls[0].credType, 'structMintApifyApi');
 	assert.equal(calls[0].req.qs.maxTotalChargeUsd, 0.15);
+	assert.equal(calls[0].req.qs.waitForFinish, 0);
 	assert.equal(result[0][0].json.status, 'SUCCEEDED');
+	assert.equal(result[0][0].json.outputState, 'COMPLETE');
 	assert.equal(result[0][0].json.itemCount, 1);
 	assert.equal(
 		result[0][0].json.artifacts.cleanedXlsx,
 		'https://api.apify.com/v2/key-value-stores/kvs_mock_123/records/OUTPUT.xlsx',
 	);
+});
+
+const { runActor } = require(path.join(pkgRoot, 'dist/nodes/StructMint/StructMintClient.js'));
+const audioInput = {
+	actorSlug: 'structmint~audio-podcast-transcriber',
+	payload: { mediaUrls: ['https://example.com/podcast.mp3'] },
+};
+const running = { id: 'run-123', status: 'RUNNING', defaultDatasetId: 'dataset-123' };
+
+test('a long run returns a receipt with no second POST or premature Dataset read', async () => {
+	const requests = [];
+	const result = await runActor('audioTranscribe', audioInput, 0.35, async (options) => {
+		requests.push(options);
+		return { data: running };
+	});
+
+	assert.deepEqual(requests.map(({ method, url, qs }) => [method, new URL(url).pathname, qs]), [
+		['POST', '/v2/acts/structmint~audio-podcast-transcriber/runs', { waitForFinish: 0, maxTotalChargeUsd: 0.35 }],
+		['GET', '/v2/actor-runs/run-123', { waitForFinish: 25 }],
+	]);
+	assert.equal(result.outputState, 'PENDING');
+	assert.equal(result.runId, 'run-123');
+	assert.equal(result.consoleRunUrl, 'https://console.apify.com/view/runs/run-123');
+	assert.deepEqual(result.items, []);
+	assert.deepEqual(result.artifacts, {});
+});
+
+test('a finished poll reads the same run Dataset and preserves the final charge', async () => {
+	const requests = [];
+	const responses = [
+		{ data: running },
+		{ data: { ...running, status: 'SUCCEEDED', usageTotalUsd: 0.12 } },
+		[{ text: 'test transcript' }],
+	];
+	const result = await runActor('audioTranscribe', audioInput, 0.35, async (options) => {
+		requests.push(options);
+		return responses.shift();
+	});
+
+	assert.deepEqual(requests.map(({ method }) => method), ['POST', 'GET', 'GET']);
+	assert.match(requests[2].url, /\/datasets\/dataset-123\/items$/);
+	assert.equal(requests[2].qs.limit, 1000);
+	assert.equal(result.outputState, 'COMPLETE');
+	assert.equal(result.itemCount, 1);
+	assert.equal(result.usageTotalUsd, 0.12);
+});
+
+test('a status read error or wrong run ID keeps the original run receipt', async (t) => {
+	await t.test('status timeout', async () => {
+		const result = await runActor('audioTranscribe', audioInput, 0.35, async ({ method }) => {
+			if (method === 'POST') return { data: running };
+			throw new Error('timeout');
+		});
+		assert.equal(result.outputState, 'STATUS_UNAVAILABLE');
+		assert.equal(result.runId, running.id);
+	});
+	await t.test('unrelated run', async () => {
+		const result = await runActor('audioTranscribe', audioInput, 0.35, async ({ method }) => (
+			method === 'POST' ? running : { ...running, id: 'different-run', status: 'SUCCEEDED' }
+		));
+		assert.equal(result.outputState, 'STATUS_UNAVAILABLE');
+		assert.equal(result.runId, running.id);
+	});
+});
+
+test('confirmed run failures and unavailable results have different receipt states', async () => {
+	const calls = [];
+	const failed = await runActor('audioTranscribe', audioInput, 0.35, async ({ method }) => {
+		calls.push(method);
+		return { data: { ...running, status: 'TIMED-OUT' } };
+	});
+	assert.deepEqual(calls, ['POST']);
+	assert.equal(failed.outputState, 'FAILED');
+	assert.equal(failed.runId, running.id);
+
+	const unavailable = await runActor('audioTranscribe', audioInput, 0.35, async ({ method }) => {
+		if (method === 'POST') return { data: { ...running, status: 'SUCCEEDED' } };
+		throw new Error('Dataset unavailable');
+	});
+	assert.equal(unavailable.outputState, 'RESULT_UNAVAILABLE');
+	assert.equal(unavailable.runId, running.id);
+	assert.equal(unavailable.datasetId, running.defaultDatasetId);
+});
+
+test('an ambiguous submission asks the user to check Runs and does not retry', async () => {
+	const methods = [];
+	await assert.rejects(runActor('audioTranscribe', audioInput, 0.35, async ({ method }) => {
+		methods.push(method);
+		throw new Error('connection reset');
+	}), /Check https:\/\/console\.apify\.com\/actors\/structmint~audio-podcast-transcriber\/runs/);
+	assert.deepEqual(methods, ['POST']);
 });

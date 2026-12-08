@@ -11,6 +11,17 @@ Official MIT **n8n community node** (`usableAsTool: true` for n8n AI Agents) con
 
 Every operation authenticates using your personal **Apify API token** (`$5/month` free Apify credit covers hundreds of runs) and enforces a hard `maxTotalChargeUsd` limit server-side per run.
 
+Each node execution submits one Apify run per input item, then waits up to 25 seconds for that run by ID. The output includes `runId`, `consoleRunUrl`, the last observed Apify `status`, and an `outputState`.
+
+| Output state | How to continue |
+| --- | --- |
+| `COMPLETE` | Use the preview of up to 1,000 Dataset items or open the run to access the full output. |
+| `PENDING` or `STATUS_UNAVAILABLE` | Use the returned run ID to check the existing run. A workflow can use an n8n Wait node followed by an authenticated HTTP Request to `GET /v2/actor-runs/{runId}`. Read the Dataset once the run status is `SUCCEEDED`. |
+| `RESULT_UNAVAILABLE` | Open the completed run or try reading its Dataset again. |
+| `FAILED` | Review the run log and charges before retrying. |
+
+If Apify did not confirm submission, check the Actor's Runs page before executing this node again. Re-executing the node can start another paid run.
+
 ## Demo Video (1080p · Dec 8 Live Cloud Benchmarks)
 
 [![StructMint Dec 8 Live Benchmark Walkthrough](https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.0/thumbnail-1280x720.png)](https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.0/structmint-scale-proof-demo-1080p.mp4)
