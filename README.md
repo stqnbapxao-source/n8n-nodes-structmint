@@ -11,6 +11,12 @@ Official MIT **n8n community node** (`usableAsTool: true` for n8n AI Agents) con
 
 Every operation authenticates using your personal **Apify API token** (`$5/month` free Apify credit covers hundreds of runs) and enforces a hard `maxTotalChargeUsd` limit server-side per run.
 
+## Demo Video (1080p · Dec 8 Live Cloud Benchmarks)
+
+[![StructMint Dec 8 Live Benchmark Walkthrough](https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.0/thumbnail-1280x720.png)](https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.0/structmint-scale-proof-demo-1080p.mp4)
+
+Watch or download the full 68-second 1080p MP4 walkthrough: [structmint-scale-proof-demo-1080p.mp4](https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.0/structmint-scale-proof-demo-1080p.mp4)
+
 ## Links & Live Scale Proofs
 
 - Try 1-click free-tier presets & examples: https://stqnbapxao-source.github.io/structmint-b2b-automation-kit/#apify-samples
