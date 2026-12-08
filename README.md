@@ -1,0 +1,26 @@
+# `n8n-nodes-structmint`
+
+Official MIT **n8n community node** (`usableAsTool: true` for n8n AI Agents) connecting n8n workflows directly to StructMint pay-per-event Apify Actors:
+
+- **Bulk Media Downloader (`structmint~bulk-file-media-downloader`)**: Bulk download images/documents, deduplicate by SHA-256, resize & convert to WebP/AVIF/JPEG, and package `ARCHIVE.zip` + `MANIFEST.csv` (`7.55s` for `55 -> 50` unique 1200px WebP, `$0.00404` total in live Dec 8 scale proof).
+- **Dataset & CSV/Excel Deduplicator (`structmint~dataset-lead-dedupe-normalizer`)**: Merge/deduplicate up to `50,000` rows by custom SKU/email/domain keys, preserve leading-zero SKUs like `"00105"` as strings, and export clean `OUTPUT.csv` + `OUTPUT.xlsx` (`3.15s` for `10,000 -> 7,200` rows, `$0.00649` total).
+- **Audio & Podcast Transcriber (`structmint~audio-podcast-transcriber`)**: Transcribe MP3/MP4/WAV, Drive/Dropbox links, or Podcast RSS feeds into clean text, `.srt`, `.vtt`, Markdown & token-bounded RAG chunks via pre-baked INT8 Whisper (`59.1-min` episode -> `8,678` words & `46` RAG chunks in `9.09m`, `$0.11566` total).
+- **PDF Table Extractor & Change Diff (`structmint~pdf-structured-tables-watch`)**: Deterministic CSV, JSON, page-cited Markdown & cross-edition row/cell diffing across bordered, whitespace, and rotated tables (`$0.006` flat per PDF).
+
+## Zero Subscriptions · Built-In Per-Run Spend Caps
+
+Every operation authenticates using your personal **Apify API token** (`$5/month` free Apify credit covers hundreds of runs) and enforces a hard `maxTotalChargeUsd` limit server-side per run.
+
+## Links & Live Scale Proofs
+
+- Try 1-click free-tier presets & examples: https://stqnbapxao-source.github.io/structmint-b2b-automation-kit/#apify-samples
+- Workflow templates & MCP server repo: https://github.com/stqnbapxao-source/structmint-b2b-automation-kit
+- Live Dec 8 benchmark outputs (8 artifacts): https://huggingface.co/datasets/Structmint/pdf-tables-and-podcast-rag-eval-samples/tree/main/scale-proof-2026-12-08
+
+## Local Build & Verification
+
+```bash
+npm install
+npm run build
+npm test
+```
