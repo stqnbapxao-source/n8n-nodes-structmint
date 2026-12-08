@@ -36,13 +36,16 @@ Watch or download the full 68-second 1080p MP4 walkthrough: [structmint-scale-pr
 
 ## Install on Self-Hosted n8n (Direct Tarball — `v0.1.1`)
 
-No npm registry token needed — install the pre-built package (`dist/index.js` + bounded `waitForFinish` + `runId` receipts) directly in your n8n community nodes directory or via npm:
+No npm registry token needed — install the pre-built package (`dist/index.js` + bounded `waitForFinish` + `runId` receipts) directly inside your n8n community-nodes folder (`~/.n8n/nodes` or `$N8N_USER_FOLDER/.n8n/nodes`):
 
-```bash
-npm install https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.1/n8n-nodes-structmint-0.1.1.tgz
+```sh
+n8n_nodes_dir="${N8N_USER_FOLDER:-$HOME}/.n8n/nodes"
+mkdir -p "$n8n_nodes_dir"
+npm install --prefix "$n8n_nodes_dir" --omit=peer \
+  https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.1/n8n-nodes-structmint-0.1.1.tgz
 ```
 
-Or follow the [n8n self-hosted setup guide](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit#install-the-structmint-node-on-self-hosted-n8n) to import pre-built workflows using standard n8n nodes.
+Restart n8n and select **StructMint** in the node picker. Add a **StructMint (Apify API)** credential and set a hard `maxTotalChargeUsd` spend cap before starting an Actor. See the [tested n8n installation & run-recovery guide](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit/blob/main/README.md#install-the-structmint-node-on-self-hosted-n8n) (including recovery workflows for [Bulk Media](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit/blob/main/workflows/n8n/10-bulk-media-downloader-webp-to-r2-s3.json), [Podcast RAG](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit/blob/main/workflows/n8n/11-podcast-rss-whisper-to-rag-markdown.json), and [Catalog XLSX](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit/blob/main/workflows/n8n/17-catalog-csv-to-excel-dedupe.json)).
 
 ## Local Build & Verification
 
