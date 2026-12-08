@@ -34,6 +34,16 @@ Watch or download the full 68-second 1080p MP4 walkthrough: [structmint-scale-pr
 - Workflow templates & MCP server repo: https://github.com/stqnbapxao-source/structmint-b2b-automation-kit
 - Live Dec 8 benchmark outputs (8 artifacts): https://huggingface.co/datasets/Structmint/pdf-tables-and-podcast-rag-eval-samples/tree/main/scale-proof-2026-12-08
 
+## Install on Self-Hosted n8n (Direct Tarball — `v0.1.1`)
+
+No npm registry token needed — install the pre-built package (`dist/index.js` + bounded `waitForFinish` + `runId` receipts) directly in your n8n community nodes directory or via npm:
+
+```bash
+npm install https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.1/n8n-nodes-structmint-0.1.1.tgz
+```
+
+Or follow the [n8n self-hosted setup guide](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit#install-the-structmint-node-on-self-hosted-n8n) to import pre-built workflows using standard n8n nodes.
+
 ## Local Build & Verification
 
 ```bash
