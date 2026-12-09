@@ -2,14 +2,14 @@
 
 Official MIT **n8n community node** (`usableAsTool: true` for n8n AI Agents) connecting n8n workflows directly to StructMint pay-per-event Apify Actors:
 
-- **Bulk Media Downloader (`structmint~bulk-file-media-downloader`)**: Bulk download images/documents, deduplicate by SHA-256, resize & convert to WebP/AVIF/JPEG, and package `ARCHIVE.zip` + `MANIFEST.csv` (`7.55s` for `55 -> 50` unique 1200px WebP, `$0.00404` total in live Dec 8 scale proof).
-- **Dataset & CSV/Excel Deduplicator (`structmint~dataset-lead-dedupe-normalizer`)**: Merge/deduplicate up to `50,000` rows by custom SKU/email/domain keys, preserve leading-zero SKUs like `"00105"` as strings, and export clean `OUTPUT.csv` + `OUTPUT.xlsx` (`3.15s` for `10,000 -> 7,200` rows, `$0.00649` total).
-- **Audio & Podcast Transcriber (`structmint~audio-podcast-transcriber`)**: Transcribe MP3/MP4/WAV, Drive/Dropbox links, or Podcast RSS feeds into clean text, `.srt`, `.vtt`, Markdown & token-bounded RAG chunks via pre-baked INT8 Whisper (`59.1-min` episode -> `8,678` words & `46` RAG chunks in `9.09m`, `$0.11566` total).
+- **Bulk Media Downloader (`structmint~bulk-file-media-downloader`)**: Bulk download images/documents, deduplicate by SHA-256, resize & convert to WebP/AVIF/JPEG, and package `ARCHIVE.zip` + `MANIFEST.csv` (`7.55s` for `55 -> 50` unique 1200px WebP in the Dec 8 benchmark).
+- **Dataset & CSV/Excel Deduplicator (`structmint~dataset-lead-dedupe-normalizer`)**: Merge/deduplicate up to `50,000` rows by custom SKU/email/domain keys, preserve leading-zero SKUs like `"00105"` as strings, and export clean `OUTPUT.csv` + `OUTPUT.xlsx` (`3.15s` for `10,000 -> 7,200` rows in the file exports).
+- **Audio & Podcast Transcriber (`structmint~audio-podcast-transcriber`)**: Transcribe MP3/MP4/WAV, Drive/Dropbox links, or Podcast RSS feeds into clean text, `.srt`, `.vtt`, Markdown & token-bounded RAG chunks via pre-baked INT8 Whisper (`59.1-min` episode to `8,678` words and `46` RAG chunks in 9 min 5 sec).
 - **PDF Table Extractor & Change Diff (`structmint~pdf-structured-tables-watch`)**: Deterministic CSV, JSON, page-cited Markdown & cross-edition row/cell diffing across bordered, whitespace, and rotated tables (`$0.006` flat per PDF).
 
 ## Zero Subscriptions · Built-In Per-Run Spend Caps
 
-Every operation authenticates using your personal **Apify API token** (`$5/month` free Apify credit covers hundreds of runs) and enforces a hard `maxTotalChargeUsd` limit server-side per run.
+Every operation authenticates using your personal **Apify API token** and enforces a hard `maxTotalChargeUsd` limit server-side per run.
 
 Each node execution submits one Apify run per input item, then waits up to 25 seconds for that run by ID. The output includes `runId`, `consoleRunUrl`, the last observed Apify `status`, and an `outputState`.
 
@@ -22,6 +22,8 @@ Each node execution submits one Apify run per input item, then waits up to 25 se
 
 If Apify did not confirm submission, check the Actor's Runs page before executing this node again. Re-executing the node can start another paid run.
 
+Check [the estimated customer charges for the benchmark workloads](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit#estimate-the-december-8-scale-examples) before reproducing the video. The benchmark report lists the measured platform usage of the original runs.
+
 ## Demo Video (1080p · Dec 8 Live Cloud Benchmarks)
 
 [![StructMint Dec 8 Live Benchmark Walkthrough](https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.0/thumbnail-1280x720.png)](https://github.com/stqnbapxao-source/n8n-nodes-structmint/releases/download/v0.1.0/structmint-scale-proof-demo-1080p.mp4)
@@ -30,7 +32,7 @@ Watch or download the full 68-second 1080p MP4 walkthrough: [structmint-scale-pr
 
 ## Links & Live Scale Proofs
 
-- Try 1-click free-tier presets & examples: https://stqnbapxao-source.github.io/structmint-b2b-automation-kit/#apify-samples
+- [Try a small Apify example with a $0.01 run cap](https://stqnbapxao-source.github.io/structmint-b2b-automation-kit/#apify-samples).
 - Workflow templates & MCP server repo: https://github.com/stqnbapxao-source/structmint-b2b-automation-kit
 - Live Dec 8 benchmark outputs (8 artifacts): https://huggingface.co/datasets/Structmint/pdf-tables-and-podcast-rag-eval-samples/tree/main/scale-proof-2026-12-08
 
@@ -46,6 +48,10 @@ npm install --prefix "$n8n_nodes_dir" --omit=peer \
 ```
 
 Restart n8n and select **StructMint** in the node picker. Add a **StructMint (Apify API)** credential and set a hard `maxTotalChargeUsd` spend cap before starting an Actor. See the [tested n8n installation & run-recovery guide](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit/blob/main/README.md#install-the-structmint-node-on-self-hosted-n8n) (including recovery workflows for [Bulk Media](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit/blob/main/workflows/n8n/10-bulk-media-downloader-webp-to-r2-s3.json), [Podcast RAG](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit/blob/main/workflows/n8n/11-podcast-rss-whisper-to-rag-markdown.json), and [Catalog XLSX](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit/blob/main/workflows/n8n/17-catalog-csv-to-excel-dedupe.json)).
+
+## Try the installed node
+
+[Import the native two-row catalog sample](https://github.com/stqnbapxao-source/structmint-b2b-automation-kit/blob/main/workflows/n8n/20-native-catalog-sample.json), select your **StructMint (Apify API)** credential and run it once. The sample sets a $0.01 cap. Keep `runId`, and open `consoleRunUrl` to download `OUTPUT.xlsx` from the completed run.
 
 ## Local Build & Verification
 
