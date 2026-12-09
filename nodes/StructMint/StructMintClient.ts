@@ -77,6 +77,13 @@ export const ACTOR_BY_OPERATION: Record<StructMintOperation, string> = {
 	pdfTables: 'structmint~pdf-structured-tables-watch',
 };
 
+const OPERATION_BY_ACTOR_ID: ReadonlyMap<string, StructMintOperation> = new Map([
+	['Dc3moxoOnHkdwRRAI', 'audioTranscribe'],
+	['szxBZWVjoOwVr1MXL', 'bulkMedia'],
+	['iWnUQnzjymvDBjVAV', 'csvDedupe'],
+	['DCkQiVeERzDAvz1VC', 'pdfTables'],
+]);
+
 /**
  * Splits multiline or comma-separated user inputs into a clean array of non-empty strings.
  *
@@ -318,6 +325,45 @@ export async function runActor(
 		}
 	}
 
+	return readRunResult(operation, run, request);
+}
+
+/**
+ * Reads an existing StructMint run with the caller's Apify credential.
+ * @param existingRunId Apify run ID copied from the previous receipt or Console.
+ * @param request Authenticated n8n HTTP transport.
+ * @returns Status, result preview, and artifact links for the same run.
+ * @throws {Error} If the ID, run response, access, or Actor identity cannot be verified.
+ */
+export async function readExistingRun(existingRunId: unknown, request: ApifyRequest): Promise<IDataObject> {
+	const runId = typeof existingRunId === 'string' ? existingRunId.trim() : '';
+	if (!/^[A-Za-z0-9]{1,64}$/.test(runId)) throw new Error('Enter the existing Apify Run ID from the receipt.');
+	const runUrl = `https://console.apify.com/view/runs/${runId}`;
+	let run: ApifyRunMetadata | undefined;
+	try {
+		run = readRun(await request({
+			method: 'GET',
+			url: `https://api.apify.com/v2/actor-runs/${runId}`,
+			json: true,
+			timeout: 10000,
+		}));
+	} catch {
+		throw new Error(`Could not read ${runUrl}. Check access with the same Apify account before starting a new run.`);
+	}
+	if (run?.id !== runId) throw new Error(`Apify did not return the expected run. Check ${runUrl}.`);
+	const operation = run.actId ? OPERATION_BY_ACTOR_ID.get(run.actId) : undefined;
+	if (!operation) throw new Error(`Use a run from one of the four StructMint Actors supported by this node. Check ${runUrl}.`);
+	return readRunResult(operation, run, request);
+}
+
+/**
+ * Formats the existing run and reads its Dataset only after it finishes successfully.
+ * @param operation StructMint operation associated with the run's Actor.
+ * @param run Verified Apify run metadata.
+ * @param request Authenticated n8n HTTP transport.
+ * @returns Normalized receipt and up to 1,000 Dataset rows.
+ */
+async function readRunResult(operation: StructMintOperation, run: ApifyRunMetadata, request: ApifyRequest): Promise<IDataObject> {
 	if (ACTIVE_STATUSES.has(run.status)) return formatRunResponse(operation, run, 'PENDING');
 	if (FAILED_STATUSES.has(run.status)) return formatRunResponse(operation, run, 'FAILED');
 	if (run.status !== 'SUCCEEDED') return formatRunResponse(operation, run, 'STATUS_UNAVAILABLE');
@@ -380,7 +426,7 @@ function formatRunResponse(
 	items: unknown[] = [],
 ): IDataObject {
 	const nextActions: Record<Exclude<OutputState, 'COMPLETE'>, string> = {
-		PENDING: 'Check the existing run again using its runId before submitting another run.',
+		PENDING: 'Use Read Existing Run with this runId to check again before submitting another run.',
 		FAILED: 'Open the existing run and review its log and charges before retrying.',
 		STATUS_UNAVAILABLE: 'Check the existing run in Apify before submitting another run.',
 		RESULT_UNAVAILABLE: 'Open the completed run in Apify or read its Dataset again by datasetId.',

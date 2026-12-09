@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-structmint",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Official MIT n8n community node (AI Agent tool ready) for StructMint Apify Actors: Bulk Media WebP/R2/S3 Downloader, 10k CSV/Excel Deduplicator, Whisper Podcast/Audio RAG Transcriber, and Deterministic PDF Table Diff.",
   "keywords": [
     "n8n-community-node-package",

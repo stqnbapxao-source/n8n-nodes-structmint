@@ -2,12 +2,14 @@ import {
 	NodeConnectionTypes,
 	NodeOperationError,
 	type IExecuteFunctions,
+	type IHttpRequestOptions,
 	type INodeExecutionData,
 	type INodeType,
 	type INodeTypeDescription,
 } from 'n8n-workflow';
 import {
 	buildActorPayload,
+	readExistingRun,
 	runActor,
 	validateMaxTotalChargeUsd,
 	type StructMintOperation,
@@ -70,8 +72,23 @@ export class StructMint implements INodeType {
 						description: 'Extract PDF tables (including rotated tables) to JSON, Markdown, and diffs',
 						action: 'Extract PDF tables and compute row diffs',
 					},
+					{
+						name: 'Read Existing Run',
+						value: 'readRun',
+						description: 'Read the status, Dataset preview and file links of a previously started StructMint run',
+						action: 'Read an existing StructMint run',
+					},
 				],
 				default: 'bulkMedia',
+			},
+			{
+				displayName: 'Existing Run ID',
+				name: 'existingRunId',
+				type: 'string',
+				default: '',
+				required: true,
+				displayOptions: { show: { operation: ['readRun'] } },
+				description: 'Apify run ID from the previous receipt or run page',
 			},
 
 			// --- Bulk Media parameters ---
@@ -299,6 +316,7 @@ export class StructMint implements INodeType {
 				displayName: 'Max Total Charge (USD)',
 				name: 'maxTotalChargeUsd',
 				type: 'number',
+				displayOptions: { hide: { operation: ['readRun'] } },
 				typeOptions: { minValue: 0.005, maxValue: 50, numberPrecision: 3 },
 				default: 0.25,
 				description: 'Hard per-run Apify billing cap enforced server-side for safety',
@@ -315,10 +333,17 @@ export class StructMint implements INodeType {
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
 		const items = this.getInputData();
 		const returnData: INodeExecutionData[] = [];
+		const request = (options: IHttpRequestOptions) => this.helpers.httpRequestWithAuthentication.call(this, 'structMintApifyApi', options);
 
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			try {
-				const operation = this.getNodeParameter('operation', itemIndex) as StructMintOperation;
+				const operation = this.getNodeParameter('operation', itemIndex) as StructMintOperation | 'readRun';
+				if (operation === 'readRun') {
+					const runId = this.getNodeParameter('existingRunId', itemIndex);
+					const json = await readExistingRun(runId, request);
+					returnData.push({ json, pairedItem: { item: itemIndex } });
+					continue;
+				}
 				const maxChargeRaw = this.getNodeParameter('maxTotalChargeUsd', itemIndex, 0.25) as number;
 				const maxTotalChargeUsd = validateMaxTotalChargeUsd(maxChargeRaw);
 
@@ -370,9 +395,7 @@ export class StructMint implements INodeType {
 				}
 
 				const input = buildActorPayload(operation, rawParams as never);
-				const output = await runActor(operation, input, maxTotalChargeUsd, (options) =>
-					this.helpers.httpRequestWithAuthentication.call(this, 'structMintApifyApi', options),
-				);
+				const output = await runActor(operation, input, maxTotalChargeUsd, request);
 
 				returnData.push({
 					json: output,

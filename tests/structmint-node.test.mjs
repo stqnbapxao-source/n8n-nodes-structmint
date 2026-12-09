@@ -132,7 +132,67 @@ test('StructMint.node.ts executes cleanly with mocked n8n context and formats ar
 	);
 });
 
-const { runActor } = require(path.join(pkgRoot, 'dist/nodes/StructMint/StructMintClient.js'));
+const { readExistingRun, runActor } = require(path.join(pkgRoot, 'dist/nodes/StructMint/StructMintClient.js'));
+
+test('Read Existing Run retrieves the same Catalog workbook without submitting a launch', async () => {
+	const { StructMint } = require(path.join(pkgRoot, 'dist/nodes/StructMint/StructMint.node.js'));
+	const runId = '3qfag5BXjRclyGJYJ';
+	const requests = [];
+	const context = {
+		getInputData: () => [{ json: { runId } }],
+		getNodeParameter: (parameter) => {
+			if (parameter === 'operation') return 'readRun';
+			if (parameter === 'existingRunId') return runId;
+			throw new Error(`Unexpected launch parameter: ${parameter}`);
+		},
+		getNode: () => ({ name: 'StructMint' }),
+		continueOnFail: () => false,
+		helpers: { httpRequestWithAuthentication: async (credential, request) => {
+			assert.equal(credential, 'structMintApifyApi');
+			requests.push([request.method, request.url]);
+			if (requests.length === 1) return { data: {
+				id: runId, actId: 'iWnUQnzjymvDBjVAV', status: 'SUCCEEDED',
+				defaultDatasetId: 'sampleDataset', defaultKeyValueStoreId: 'sampleStore',
+			} };
+			return [{ sku: '00105' }];
+		} },
+	};
+	const [[result]] = await new StructMint().execute.call(context);
+	assert.deepEqual(requests, [
+		['GET', `https://api.apify.com/v2/actor-runs/${runId}`],
+		['GET', 'https://api.apify.com/v2/datasets/sampleDataset/items'],
+	]);
+	assert.equal(result.json.operation, 'csvDedupe');
+	assert.equal(result.json.runId, runId);
+	assert.equal(result.json.artifacts.cleanedXlsx, 'https://api.apify.com/v2/key-value-stores/sampleStore/records/OUTPUT.xlsx');
+	assert.equal(result.json.items[0].sku, '00105');
+});
+
+test('reading a pending, unverified or inaccessible run never starts a replacement', async () => {
+	const runId = 'knownStructMintRun';
+	const run = { id: runId, actId: 'Dc3moxoOnHkdwRRAI', status: 'RUNNING', defaultDatasetId: 'sampleDataset' };
+	for (const { reply, expectedError } of [
+		{ reply: { data: run } },
+		{ reply: { data: { ...run, actId: 'unrelatedActorId' } }, expectedError: /four StructMint Actors/ },
+		{ reply: { data: { ...run, id: 'unrelatedRunId' } }, expectedError: /expected run/ },
+		{ reply: new Error('Forbidden'), expectedError: /Check access with the same Apify account/ },
+	]) {
+		const requests = [];
+		const result = readExistingRun(` ${runId} `, async (request) => {
+			requests.push([request.method, request.url]);
+			if (reply instanceof Error) throw reply;
+			return reply;
+		});
+		if (expectedError) {
+			await assert.rejects(result, expectedError);
+		} else {
+			assert.equal((await result).outputState, 'PENDING');
+		}
+		assert.deepEqual(requests, [['GET', `https://api.apify.com/v2/actor-runs/${runId}`]]);
+	}
+	await assert.rejects(readExistingRun('https://example.test/other', () => assert.fail('Unexpected request')), /existing Apify Run ID/);
+});
+
 const audioInput = {
 	actorSlug: 'structmint~audio-podcast-transcriber',
 	payload: { mediaUrls: ['https://example.com/podcast.mp3'] },
