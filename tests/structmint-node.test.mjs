@@ -113,19 +113,29 @@ test('StructMint.node.ts executes cleanly with mocked n8n context and formats ar
 						},
 					};
 				}
+				if (req.url.endsWith('/records/OUTPUT')) {
+					return { actorSlug: 'dataset-lead-dedupe-normalizer', status: 'SUCCEEDED', data: { uniqueCount: 1 } };
+				}
+				if (req.url.endsWith('/datasets/ds_mock_123')) return { data: { id: 'ds_mock_123', itemCount: 1 } };
+				assert.match(req.url, /\/datasets\/ds_mock_123\/items$/);
 				return [{ sku: '00105', name: 'Bolt' }];
 			},
 		},
 	};
 
 	const result = await node.execute.call(mockContext);
-	assert.equal(calls.length, 2);
+	assert.equal(calls.length, 4);
+	assert.deepEqual(calls.map(({ req }) => req.method), ['POST', 'GET', 'GET', 'GET']);
 	assert.equal(calls[0].credType, 'structMintApifyApi');
 	assert.equal(calls[0].req.qs.maxTotalChargeUsd, 0.15);
 	assert.equal(calls[0].req.qs.waitForFinish, 0);
 	assert.equal(result[0][0].json.status, 'SUCCEEDED');
 	assert.equal(result[0][0].json.outputState, 'COMPLETE');
 	assert.equal(result[0][0].json.itemCount, 1);
+	assert.deepEqual(result[0][0].json.datasetCoverage, {
+		status: 'READY', expectedRows: 1, datasetRows: 1, sourceDatasetId: 'ds_mock_123',
+	});
+	assert.equal(result[0][0].json.nextAction, null);
 	assert.equal(
 		result[0][0].json.artifacts.cleanedXlsx,
 		'https://api.apify.com/v2/key-value-stores/kvs_mock_123/records/OUTPUT.xlsx',
@@ -154,18 +164,71 @@ test('Read Existing Run retrieves the same Catalog workbook without submitting a
 				id: runId, actId: 'iWnUQnzjymvDBjVAV', status: 'SUCCEEDED',
 				defaultDatasetId: 'sampleDataset', defaultKeyValueStoreId: 'sampleStore',
 			} };
+			if (request.url.endsWith('/records/OUTPUT')) {
+				return { actorSlug: 'dataset-lead-dedupe-normalizer', status: 'SUCCEEDED', data: { uniqueCount: 7200 } };
+			}
+			if (request.url.endsWith('/datasets/sampleDataset')) return { data: { id: 'sampleDataset', itemCount: 1166 } };
+			assert.match(request.url, /\/datasets\/sampleDataset\/items$/);
 			return [{ sku: '00105' }];
 		} },
 	};
 	const [[result]] = await new StructMint().execute.call(context);
 	assert.deepEqual(requests, [
 		['GET', `https://api.apify.com/v2/actor-runs/${runId}`],
+		['GET', `https://api.apify.com/v2/actor-runs/${runId}/key-value-store/records/OUTPUT`],
+		['GET', 'https://api.apify.com/v2/datasets/sampleDataset'],
 		['GET', 'https://api.apify.com/v2/datasets/sampleDataset/items'],
 	]);
 	assert.equal(result.json.operation, 'csvDedupe');
 	assert.equal(result.json.runId, runId);
 	assert.equal(result.json.artifacts.cleanedXlsx, 'https://api.apify.com/v2/key-value-stores/sampleStore/records/OUTPUT.xlsx');
 	assert.equal(result.json.items[0].sku, '00105');
+	assert.equal(result.json.datasetId, 'sampleDataset');
+	assert.equal(result.json.outputState, 'COMPLETE');
+	assert.deepEqual(result.json.datasetCoverage, {
+		status: 'INCOMPLETE', expectedRows: 7200, datasetRows: 1166, sourceDatasetId: null,
+	});
+	assert.match(result.json.nextAction, /available file export/);
+});
+
+test('Catalog only returns a reusable Dataset ID when both validated counts match and are nonzero', async (t) => {
+	const runId = 'KnownCatalogRun';
+	const defaultDatasetId = 'DatasetForCatalogRun';
+	const run = { id: runId, actId: 'iWnUQnzjymvDBjVAV', status: 'SUCCEEDED', defaultDatasetId, defaultKeyValueStoreId: 'CatalogStore' };
+	const output = { actorSlug: 'dataset-lead-dedupe-normalizer', status: 'SUCCEEDED', data: { uniqueCount: 1100 } };
+	for (const fixture of [
+		{ name: 'stored rows exceed output count', datasetRows: 1101, status: 'COUNT_MISMATCH' },
+		{ name: 'empty output', output: { ...output, data: { uniqueCount: 0 } }, datasetRows: 0, status: 'EMPTY' },
+		{ name: 'different Dataset identity', datasetId: 'UnrelatedDataset', status: 'UNVERIFIED' },
+		{ name: 'malformed output count', output: { ...output, data: { uniqueCount: '1100' } }, status: 'UNVERIFIED' },
+		{ name: 'missing OUTPUT record', output: new Error('404'), status: 'UNVERIFIED' },
+		{ name: 'missing Dataset', missingDataset: true, status: 'UNVERIFIED' },
+		{ name: 'preview unavailable but coverage verified', previewUnavailable: true, status: 'READY' },
+	]) {
+		await t.test(fixture.name, async () => {
+			const result = await readExistingRun(runId, async ({ method, url }) => {
+				assert.equal(method, 'GET');
+				if (url.endsWith(`/actor-runs/${runId}`)) {
+					return { data: { ...run, defaultDatasetId: fixture.missingDataset ? undefined : defaultDatasetId } };
+				}
+				assert.ok(!fixture.missingDataset, 'No storage request without a Dataset ID');
+				if (url.endsWith('/records/OUTPUT')) {
+					if (fixture.output instanceof Error) throw fixture.output;
+					return fixture.output ?? output;
+				}
+				if (url.endsWith(`/datasets/${defaultDatasetId}`)) {
+					return { data: { id: fixture.datasetId ?? defaultDatasetId, itemCount: fixture.datasetRows ?? 1100 } };
+				}
+				assert.match(url, /\/items$/);
+				if (fixture.previewUnavailable) throw new Error('timeout');
+				return [];
+			});
+			assert.equal(result.datasetCoverage.status, fixture.status);
+			assert.equal(result.datasetCoverage.sourceDatasetId, fixture.status === 'READY' ? defaultDatasetId : null);
+			assert.equal(result.outputState, fixture.previewUnavailable || fixture.missingDataset ? 'RESULT_UNAVAILABLE' : 'COMPLETE');
+			assert.ok(result.artifacts.cleanedXlsx.endsWith('/CatalogStore/records/OUTPUT.xlsx'));
+		});
+	}
 });
 
 test('reading a pending, unverified or inaccessible run never starts a replacement', async () => {
@@ -235,6 +298,7 @@ test('a finished poll reads the same run Dataset and preserves the final charge'
 	assert.equal(result.outputState, 'COMPLETE');
 	assert.equal(result.itemCount, 1);
 	assert.equal(result.usageTotalUsd, 0.12);
+	assert.equal(result.datasetCoverage, undefined);
 });
 
 test('a status read error or wrong run ID keeps the original run receipt', async (t) => {

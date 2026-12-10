@@ -17,6 +17,20 @@ export interface ApifyRunMetadata {
 
 type ApifyRequest = (options: IHttpRequestOptions) => Promise<unknown>;
 type OutputState = 'COMPLETE' | 'PENDING' | 'FAILED' | 'STATUS_UNAVAILABLE' | 'RESULT_UNAVAILABLE';
+type DedupeDatasetCoverage = {
+	status: 'READY' | 'INCOMPLETE' | 'COUNT_MISMATCH' | 'EMPTY' | 'UNVERIFIED';
+	expectedRows: number | null;
+	datasetRows: number | null;
+	sourceDatasetId: string | null;
+};
+
+const DEDUPE_DATASET_ACTIONS = {
+	READY: null,
+	INCOMPLETE: 'The Dataset contains fewer rows than the Catalog export. Use the available file export from this run before forwarding any rows.',
+	COUNT_MISMATCH: 'The Dataset contains more rows than the Catalog export. Inspect the existing run and use its available file export.',
+	EMPTY: 'The Catalog Dataset is empty. Review the existing run and its input before forwarding rows.',
+	UNVERIFIED: 'Use Read Existing Run with this runId to check Catalog Dataset coverage again, or open the existing run for the file export.',
+} as const satisfies Record<DedupeDatasetCoverage['status'], string | null>;
 
 const ACTIVE_STATUSES = new Set(['READY', 'RUNNING', 'TIMING-OUT', 'ABORTING']);
 const FAILED_STATUSES = new Set(['FAILED', 'TIMED-OUT', 'ABORTED']);
@@ -367,21 +381,65 @@ async function readRunResult(operation: StructMintOperation, run: ApifyRunMetada
 	if (ACTIVE_STATUSES.has(run.status)) return formatRunResponse(operation, run, 'PENDING');
 	if (FAILED_STATUSES.has(run.status)) return formatRunResponse(operation, run, 'FAILED');
 	if (run.status !== 'SUCCEEDED') return formatRunResponse(operation, run, 'STATUS_UNAVAILABLE');
-	if (!run.defaultDatasetId) return formatRunResponse(operation, run, 'RESULT_UNAVAILABLE');
 
-	try {
-		const items = await request({
-			method: 'GET',
-			url: `https://api.apify.com/v2/datasets/${encodeURIComponent(run.defaultDatasetId)}/items`,
-			qs: { clean: true, format: 'json', limit: 1000 },
-			json: true,
-			timeout: 10000,
-		});
-		if (Array.isArray(items)) return formatRunResponse(operation, run, 'COMPLETE', items);
-	} catch {
-		return formatRunResponse(operation, run, 'RESULT_UNAVAILABLE');
+	const coveragePromise = operation === 'csvDedupe' ? readDedupeDatasetCoverage(run, request) : undefined;
+	let items: unknown;
+	if (run.defaultDatasetId) {
+		try {
+			items = await request({
+				method: 'GET',
+				url: `https://api.apify.com/v2/datasets/${encodeURIComponent(run.defaultDatasetId)}/items`,
+				qs: { clean: true, format: 'json', limit: 1000 },
+				json: true,
+				timeout: 10000,
+			});
+		} catch {
+			// The receipt, Catalog coverage check, and file links can still be returned.
+		}
 	}
-	return formatRunResponse(operation, run, 'RESULT_UNAVAILABLE');
+	const coverage = await coveragePromise;
+	return Array.isArray(items)
+		? formatRunResponse(operation, run, 'COMPLETE', items, coverage)
+		: formatRunResponse(operation, run, 'RESULT_UNAVAILABLE', [], coverage);
+}
+
+/**
+ * Confirms that the Dataset contains the entire nonempty Catalog result.
+ * @param run Successful Catalog run reported by Apify.
+ * @param request Authenticated n8n HTTP transport.
+ * @returns Verified counts and a reusable Dataset ID when ready, or an unverified receipt on read errors.
+ */
+async function readDedupeDatasetCoverage(run: ApifyRunMetadata, request: ApifyRequest): Promise<DedupeDatasetCoverage> {
+	const unverified: DedupeDatasetCoverage = {
+		status: 'UNVERIFIED', expectedRows: null, datasetRows: null, sourceDatasetId: null,
+	};
+	if (!run.defaultDatasetId) return unverified;
+
+	const runPath = `https://api.apify.com/v2/actor-runs/${encodeURIComponent(run.id)}`;
+	const datasetPath = `https://api.apify.com/v2/datasets/${encodeURIComponent(run.defaultDatasetId)}`;
+	const options = { method: 'GET', json: true, timeout: 10000 } as const;
+	try {
+		const [output, dataset] = await Promise.all([
+			request({ ...options, url: `${runPath}/key-value-store/records/OUTPUT` }) as Promise<{
+				actorSlug?: string; status?: string; data?: { uniqueCount?: number };
+			} | null>,
+			request({ ...options, url: datasetPath }) as Promise<{ data?: { id?: string; itemCount?: number } } | null>,
+		]);
+		const expectedRows = output?.data?.uniqueCount;
+		const datasetRows = dataset?.data?.itemCount;
+		if (output?.actorSlug !== 'dataset-lead-dedupe-normalizer' || output.status !== 'SUCCEEDED' ||
+			dataset?.data?.id !== run.defaultDatasetId || typeof expectedRows !== 'number' || typeof datasetRows !== 'number' ||
+			!Number.isSafeInteger(expectedRows) || expectedRows < 0 || !Number.isSafeInteger(datasetRows) || datasetRows < 0) {
+			return unverified;
+		}
+		if (expectedRows > 0 && expectedRows === datasetRows) {
+			return { status: 'READY', expectedRows, datasetRows, sourceDatasetId: run.defaultDatasetId };
+		}
+		const status = datasetRows < expectedRows ? 'INCOMPLETE' : datasetRows > expectedRows ? 'COUNT_MISMATCH' : 'EMPTY';
+		return { status, expectedRows, datasetRows, sourceDatasetId: null };
+	} catch {
+		return unverified;
+	}
 }
 
 /**
@@ -417,6 +475,7 @@ export function buildArtifactLinks(
  * @param {ApifyRunMetadata} run - Apify run object returned by the API.
  * @param {OutputState} outputState - Whether the run and its Dataset preview could be confirmed.
  * @param {unknown[]} items - Dataset items fetched from defaultDatasetId.
+ * @param {DedupeDatasetCoverage | undefined} datasetCoverage - Coverage of a successful Catalog Dataset.
  * @returns {Record<string, unknown>} Clean JSON payload for downstream n8n nodes.
  */
 function formatRunResponse(
@@ -424,6 +483,7 @@ function formatRunResponse(
 	run: ApifyRunMetadata,
 	outputState: OutputState,
 	items: unknown[] = [],
+	datasetCoverage?: DedupeDatasetCoverage,
 ): IDataObject {
 	const nextActions: Record<Exclude<OutputState, 'COMPLETE'>, string> = {
 		PENDING: 'Use Read Existing Run with this runId to check again before submitting another run.',
@@ -437,7 +497,8 @@ function formatRunResponse(
 		runId: run.id,
 		status: run.status,
 		outputState,
-		nextAction: outputState === 'COMPLETE' ? null : nextActions[outputState],
+		nextAction: (datasetCoverage && DEDUPE_DATASET_ACTIONS[datasetCoverage.status]) ??
+			(outputState === 'COMPLETE' ? null : nextActions[outputState]),
 		usageTotalUsd: run.usageTotalUsd ?? null,
 		datasetId: run.defaultDatasetId ?? null,
 		keyValueStoreId: run.defaultKeyValueStoreId ?? null,
@@ -445,5 +506,6 @@ function formatRunResponse(
 		artifacts: run.status === 'SUCCEEDED' ? buildArtifactLinks(operation, run.defaultKeyValueStoreId) : {},
 		itemCount: items.length,
 		items: items as IDataObject[],
+		...(datasetCoverage ? { datasetCoverage } : {}),
 	};
 }
