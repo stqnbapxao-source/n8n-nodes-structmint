@@ -40,6 +40,17 @@ Watch or download the full 68-second 1080p MP4 walkthrough: [structmint-scale-pr
 - Workflow templates & MCP server repo: https://github.com/stqnbapxao-source/structmint-b2b-automation-kit
 - Live Dec 8 benchmark outputs (8 artifacts): https://huggingface.co/datasets/Structmint/pdf-tables-and-podcast-rag-eval-samples/tree/main/scale-proof-2026-12-08
 
+## Install from npm (Recommended — n8n Community Nodes)
+
+1. In your n8n dashboard, open **Settings → Community Nodes → Install** and enter `n8n-nodes-structmint`.
+2. Or install via CLI inside your n8n community-nodes folder from [npmjs.com/package/n8n-nodes-structmint](https://www.npmjs.com/package/n8n-nodes-structmint):
+
+```sh
+n8n_nodes_dir="${N8N_USER_FOLDER:-$HOME}/.n8n/nodes"
+mkdir -p "$n8n_nodes_dir"
+npm install --prefix "$n8n_nodes_dir" --omit=peer n8n-nodes-structmint
+```
+
 ## Install on Self-Hosted n8n (Direct Tarball — `v0.1.3`)
 
 No npm registry token needed — install the pre-built package (`dist/index.js` + bounded `waitForFinish` + `runId` receipts) directly inside your n8n community-nodes folder (`~/.n8n/nodes` or `$N8N_USER_FOLDER/.n8n/nodes`):
